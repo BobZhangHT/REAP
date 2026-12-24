@@ -71,15 +71,17 @@ python run_studies.py --benchmark
 pytest tests/test_reap.py -q
 ```
 
-## 4. Citation and License
+## 4. Citation, Contact, and License
 
 ```bibtex
-@article{reap2026,
+@article{zhang2026reap,
   title   = {Recursive Bayesian Inference Without Uncertainty Collapse},
-  author  = {Anonymous Authors},
+  author  = {Zhang, Hengtao and Wu, Yuanshan},
   journal = {Manuscript submitted to Bayesian Analysis},
   year    = {2026}
 }
 ```
+
+**Authors:** Hengtao Zhang (`zhanght@gdou.edu.cn`, Guangdong Ocean University) and Yuanshan Wu (corresponding author, `wu@zuel.edu.cn`, Zhongnan University of Economics and Law).
 
 Released under the [MIT License](LICENSE). For questions or issue reports, open a GitHub issue in this repository.
