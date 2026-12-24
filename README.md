@@ -82,6 +82,6 @@ pytest tests/test_reap.py -q
 }
 ```
 
-**Authors:** Hengtao Zhang (`zhanght@gdou.edu.cn`, Guangdong Ocean University) and Yuanshan Wu (corresponding author, `wu@zuel.edu.cn`, Zhongnan University of Economics and Law).
+**Authors:** Hengtao Zhang (Guangdong Ocean University) and Yuanshan Wu (corresponding author, `wu@zuel.edu.cn`, Zhongnan University of Economics and Law).
 
 Released under the [MIT License](LICENSE). For questions or issue reports, open a GitHub issue in this repository.
