@@ -18,6 +18,7 @@ from time import perf_counter_ns
 
 import numpy as np
 from joblib import Parallel, delayed
+from numba import njit
 from scipy import special
 from scipy.integrate import quad
 from scipy.special import expit, gammaln, roots_hermitenorm
@@ -628,6 +629,197 @@ def simulations():
     save("sim_results", data, start)
 
 
+# Supplementary Study S.1
+NIG_TRUTH = np.array([0.5, -0.4, 0.3, -0.2, 0.25])
+NIG_REGIMES = ("matched_c1", "matched_c2", "biased_c1")
+NIG_METRICS = ("mse", "jcov", "pcov", "sig_mse", "alpha")
+
+
+def _nig_grid(name, cap):
+    if name in ("rREAP", "Uncapped NPP"):
+        nodes, logw = grid(48, 1, 1)
+        return (nodes * cap if name == "rREAP" else nodes), logw
+    power = {
+        "REAP": cap,
+        "Current Real": 0.0,
+        "Golden Ratio": stationary_ess_ratio(0.25, 1)[1],
+        "Static Power": 0.5,
+        "Naive Pool": 1.0,
+    }[name]
+    return np.array([power]), np.zeros(1)
+
+
+@njit(nogil=True)
+def _nig_components(real, synth, powers, shape, prior_shape):
+    # Cholesky of the augmented [X,y] Gram matrix with prior diag(I,2b).
+    # The final Schur complement is twice the updated inverse-gamma rate.
+    r, q, d = len(real), len(powers), 5
+    means = np.empty((r, q, d))
+    factors = np.empty((r, q, d, d))
+    rates = np.empty((r, q))
+    evidence = np.zeros((r, q))
+    L = np.zeros((6, 6))
+    for i in range(r):
+        for j in range(q):
+            # Only mixtures need the synthetic-only normalizing constant.
+            for full in range(int(q == 1), 2):
+                logdet_half = 0.0
+                for a in range(6):
+                    for b in range(a + 1):
+                        v = powers[j] * synth[i, a, b] + full * real[i, a, b]
+                        if a == b:
+                            v += 2.0 if a == d else 1.0
+                        for k in range(b):
+                            v -= L[a, k] * L[b, k]
+                        if a == b:
+                            L[a, b] = np.sqrt(v)
+                            if a < d:
+                                logdet_half += np.log(L[a, b])
+                        else:
+                            L[a, b] = v / L[b, b]
+                rate = 0.5 * L[d, d] ** 2
+                u = shape[j] if full else prior_shape[j]
+                evidence[i, j] += (1 if full else -1) * (
+                    -logdet_half - u * np.log(rate)
+                )
+            rates[i, j] = rate
+            # Back solve for the mean and L^{-T}, a square root of inv_prec.
+            for a in range(d - 1, -1, -1):
+                v = L[d, a]
+                for k in range(a + 1, d):
+                    v -= L[k, a] * means[i, j, k]
+                means[i, j, a] = v / L[a, a]
+                for b in range(d):
+                    v = 1.0 if a == b else 0.0
+                    for k in range(a + 1, b + 1):
+                        v -= L[k, a] * factors[i, j, k, b]
+                    factors[i, j, a, b] = v / L[a, a]
+    return means, factors, rates, evidence
+
+
+def _nig_fit(real, synth, powers, logw):
+    prior_shape = 2 + 400 * powers / 2
+    shape = prior_shape + 100 / 2
+    means, factors, rates, evidence = _nig_components(
+        real, synth, powers, shape, prior_shape
+    )
+    # Terms depending on the real batch size alone cancel in the softmax.
+    weights = softmax(evidence + logw + gammaln(shape) - gammaln(prior_shape), axis=1)
+    mean = np.einsum("rq,rqd->rd", weights, means)
+    variance = (weights * (rates / (shape - 1))).sum(axis=1)
+    return mean, variance, weights, means, factors, rates, shape
+
+
+def _nig_release(rng, fit, regime):
+    mean, variance, weights, means, factors, rates, shape = fit
+    if regime == "matched_c2":
+        i = np.arange(len(mean))
+        u = rng.random((len(i), 1))
+        j = (weights[:, :-1].cumsum(axis=1) < u).sum(axis=1)
+        variance = rates[i, j] / rng.gamma(shape[j])
+        z = rng.standard_normal(mean.shape) * np.sqrt(variance[:, None])
+        mean = means[i, j] + np.einsum("rij,rj->ri", factors[i, j], z)
+    elif regime == "biased_c1":
+        mean = mean.copy()
+        mean[:, 0] += 0.5
+    return mean, variance
+
+
+def _nig_batch(rng, r, n, theta=NIG_TRUTH, variance=1.0):
+    batch = np.empty((r, n, 6))
+    batch[:, :, 0] = 1
+    batch[:, :, 1:] = rng.standard_normal((r, n, 5))
+    batch[:, :, 5] *= np.sqrt(np.asarray(variance).reshape(-1, 1))
+    batch[:, :, 5] += np.einsum("...ni,...i->...n", batch[:, :, :5], theta)
+    return batch
+
+
+def _nig_scores(fit, powers, test):
+    mean, variance, w, means, factors, rates, shape = fit
+    delta = mean - NIG_TRUTH
+    centered = means - mean[:, None]
+    inv_prec = factors @ factors.swapaxes(-1, -2)
+    cov = np.einsum("rq,rqij->rij", w * (rates / (shape - 1)), inv_prec)
+    cov += np.einsum("rq,rqi,rqj->rij", w, centered, centered)
+    distance = (delta * solve(cov, delta[..., None])[..., 0]).sum(axis=1)
+    if len(powers) == 1:
+        a = shape[0]
+        cutoff = 5 * (a - 1) / a * f.ppf(0.95, 5, 2 * a)
+    else:
+        cutoff = chi2.ppf(0.95, 5)
+    X, y = test[:, :, :5], test[:, :, 5]
+    loc = means @ X.swapaxes(1, 2)
+    leverage = np.einsum("rni,rqij,rnj->rqn", X, inv_prec, X)
+    sd = np.sqrt((1 + leverage) * (rates / shape)[:, :, None])
+    cdf = special.stdtr(2 * shape[:, None], (y[:, None] - loc) / sd)
+    p = np.einsum("rq,rqn->rn", w, cdf)
+    pcov = ((p >= 0.025) & (p <= 0.975)).mean(axis=1)
+    return np.column_stack(
+        (
+            (delta**2).sum(axis=1),
+            distance <= cutoff,
+            pcov,
+            (variance - 1) ** 2,
+            w @ powers,
+        )
+    )
+
+
+def _nig_block(regime, start, r, T):
+    rng = np.random.default_rng([SEED, NIG_REGIMES.index(regime), start])
+    c = 2 if regime == "matched_c2" else 1
+    count = 100
+    batch = _nig_batch(rng, r, 100)
+    real = batch.swapaxes(1, 2) @ batch
+    initial = _nig_fit(real, np.zeros_like(real), *_nig_grid("Current Real", 0))
+    fits = dict.fromkeys(names, initial)
+    test = _nig_batch(rng, r, 100)
+    scores = {}
+    for t in range(1, T + 1):
+        cap, _, count = reap_ess_step(count, 100, 400, c)
+        batch = _nig_batch(rng, r, 100)
+        real = batch.swapaxes(1, 2) @ batch
+        for name in names:
+            if name == "Current Real":
+                synth = np.zeros_like(real)
+            else:
+                S = _nig_batch(rng, r, 400, *_nig_release(rng, fits[name], regime))
+                synth = S.swapaxes(1, 2) @ S
+            powers, logw = _nig_grid(name, cap)
+            fits[name] = _nig_fit(real, synth, powers, logw)
+            if t == T:
+                scores[name] = _nig_scores(fits[name], powers, test)
+    return scores
+
+
+def study_nig(R=2000, T=15, write=True):
+    start = time.perf_counter()
+    data = {
+        "R": R,
+        "T": T,
+        "n": 100,
+        "m": 400,
+        "Q": 48,
+        "theta": NIG_TRUTH.tolist(),
+        "sigma2": 1.0,
+    }
+    with Parallel(n_jobs=min(12, os.cpu_count() or 1), backend="threading") as pool:
+        for regime in NIG_REGIMES:
+            blocks = pool(
+                delayed(_nig_block)(regime, i, min(125, R - i), T)
+                for i in range(0, R, 125)
+            )
+            data[regime] = {}
+            for name in names:
+                rows = np.concatenate([block[name] for block in blocks])
+                if not np.isfinite(rows).all():
+                    raise ValueError((regime, name))
+                data[regime][name] = summarize(dict(zip(NIG_METRICS, rows.T)))
+    if write:
+        save("nig_sim_results", data, start)
+    return data
+
+
 def linear_scores(fit, X, y, scale):
     loc = fit.means_ @ X.T
     sd = np.sqrt(
@@ -1018,6 +1210,8 @@ def benchmark():
 
 
 def quick():
+    study_nig(R=4, T=2, write=False)
+    print("NIG: three regimes passed")
     rng = np.random.default_rng(SEED)
     for regime, base in (
         ("Gaussian", GaussianREAP(1)),
@@ -1046,6 +1240,7 @@ def main():
     tasks = {
         "quick": quick,
         "sim": simulations,
+        "nig": study_nig,
         "real": real_data,
         "sensitivity": sensitivity,
         "benchmark": benchmark,
@@ -1057,7 +1252,9 @@ def main():
         parser.error("Select a study or --all")
     with threadpool_limits(limits=1):
         for name, task in tasks.items():
-            if flags[name] or (flags["all"] and name in ("sim", "real", "sensitivity")):
+            if flags[name] or (
+                flags["all"] and name in ("sim", "nig", "real", "sensitivity")
+            ):
                 task()
 
 

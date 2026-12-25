@@ -9,7 +9,7 @@ REAP/
 ├── methods.py            # scikit-learn learners for REAP, rREAP, and all comparators (--verify CLI)
 ├── _reap_fast.c          # Portable C11 fused GLM Laplace + collapsed HMC kernels
 ├── _c_backend.py         # Auto-build/load wrapper with transparent Numba fallback
-├── run_studies.py        # Unified CLI (--quick, --sim, --sensitivity, --real, --benchmark, --all)
+├── run_studies.py        # Unified CLI (--quick, --sim, --nig, --sensitivity, --real, --benchmark, --all)
 ├── build_paper_assets.py # Decoupled verification and publication figure builder
 ├── tests/
 │   └── test_reap.py      # Unit, scikit-learn API, and C-vs-Numba parity tests
@@ -55,6 +55,9 @@ python run_studies.py --quick
 
 # Run full R = 2,000 ADEMP simulation suite (Studies 1A-3B + 20 HMC audits)
 python run_studies.py --sim
+
+# Run supplementary R = 2,000 closed-form NIG linear regression study (Study S.1 / Table S.7)
+python run_studies.py --nig
 
 # Run quadrature and importance-reweighting sensitivity checks
 python run_studies.py --sensitivity

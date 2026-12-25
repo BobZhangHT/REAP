@@ -332,3 +332,47 @@ def test_batched_location_matches_learners():
         equal(mu[0], model.mean_, atol=1e-12)
         equal(a[0], model.alpha_eff_)
         equal(v[0] * np.eye(5) + h[0] * np.outer(D[0], D[0]), model.cov_, atol=1e-12)
+
+
+@pytest.mark.parametrize("name", ["REAP", "rREAP", "Uncapped NPP"])
+def test_nig_study_parity(name):
+    import run_studies as studies
+
+    gen = np.random.default_rng(113)
+    real = studies._nig_batch(gen, 3, 100)
+    synth = studies._nig_batch(gen, 3, 400)
+    synth[1, :, -1] += 0.5
+    test = studies._nig_batch(gen, 3, 100)
+    powers, logw = studies._nig_grid(name, 200 / (200 + 2 * 400))
+    fit = studies._nig_fit(
+        real.transpose(0, 2, 1) @ real, synth.transpose(0, 2, 1) @ synth, powers, logw
+    )
+    mean, variance, weights, means, factors, rates, shape = fit
+    scores = studies._nig_scores(fit, powers, test)
+    for i, (r, s, te) in enumerate(zip(real, synth, test)):
+        ref = (
+            NIGRegressionREAP(c=2)
+            if name == "REAP"
+            else NIGRegressionRobustREAP(c=2, uncapped=name == "Uncapped NPP")
+        )
+        ref.fit(r[:, :-1], r[:, -1], X_s=s[:, :-1], y_s=s[:, -1], N_prev=200)
+        for actual, expected in [
+            (powers, ref.powers_),
+            (weights[i], ref.weights_),
+            (means[i], ref.means_),
+            (shape, ref.shape_),
+            (rates[i], ref.scale_),
+            (factors[i] @ factors[i].transpose(0, 2, 1), ref.inv_prec_),
+            (mean[i], ref.mean_),
+            (variance[i], ref.variance_),
+        ]:
+            equal(actual, expected, rtol=0, atol=1e-10)
+        truth = studies.NIG_TRUTH
+        expected = [
+            np.sum((ref.mean_ - truth) ** 2),
+            ref.credible_contains(truth),
+            linear_scores(ref, te[:, :-1], te[:, -1], 1)["PCov"],
+            (ref.variance_ - 1) ** 2,
+            ref.alpha_eff_,
+        ]
+        equal(scores[i], expected, rtol=0, atol=1e-10)
