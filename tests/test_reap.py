@@ -19,7 +19,6 @@ from methods import (
     NaivePool,
     NIGRegressionREAP,
     NIGRegressionRobustREAP,
-    SandwichTempered,
     StaticPowerPrior,
     UncappedNPP,
     fixed_power_rho_and_cov,
@@ -143,7 +142,6 @@ def test_glm(cls, family):
         NaivePool,
         UncappedNPP,
         GoldenRatioPower,
-        SandwichTempered,
     ],
 )
 def test_api(cls):
@@ -174,15 +172,6 @@ def test_predictive():
 def test_zero_log_C():
     _, _, Z = laplace_path(X, y, S, z, np.zeros(1), 0.5, True, False)
     equal(Z, 0, atol=1e-13)
-
-
-@pytest.mark.parametrize(
-    "mod,resp,synth", [(GLMREAP(), y > 0, z > 0), (NIGRegressionREAP(), y, z)]
-)
-def test_pooled(mod, resp, synth):
-    model = SandwichTempered(mod).fit(X, resp, y_s=synth, **kw)
-    assert np.isfinite(model.predict(X)).all()
-    assert model.rate_ > 0
 
 
 def test_c_backend_parity():
@@ -263,7 +252,7 @@ def test_native_large_dimension_and_numba_fallback(monkeypatch):
     ],
 )
 def test_factory(base, resp, synth):
-    learners = make_benchmark_learners(base, True)
+    learners = make_benchmark_learners(base)
     assert list(learners) == [
         "REAP",
         "rREAP",
@@ -272,9 +261,7 @@ def test_factory(base, resp, synth):
         "Static Power",
         "Uncapped NPP",
         "Naive Pool",
-        "Sandwich Tempered",
     ]
-    assert list(make_benchmark_learners(base)) == list(learners)[:-1]
     for name, learner in learners.items():
         model = clone(learner)
         param = "estimator__c" if "estimator" in model.get_params() else "c"

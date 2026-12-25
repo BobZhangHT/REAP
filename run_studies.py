@@ -1225,7 +1225,7 @@ def quick():
             S[:, 0] += 1
         if regime == "Logistic GLM":
             y, z = rng.binomial(1, 0.5, len(X)), rng.binomial(1, 0.5, len(S))
-        learners = make_benchmark_learners(base, include_sandwich=True)
+        learners = make_benchmark_learners(base)
         for name, learner in learners.items():
             fit = clone(learner).fit(X, y, X_s=S, y_s=z, N_prev=len(X))
             if not np.isfinite(fit.predict(X)).all() or not fit.credible_contains(

@@ -1,6 +1,6 @@
 # REAP: Recursive Bayesian Inference Without Uncertainty Collapse
 
-Code for **Recursive Bayesian Inference Without Uncertainty Collapse**. The repository provides `scikit-learn`-compatible learners for fixed-power **REAP**, hierarchical **rREAP** (capped normalized power priors), and the five manuscript baseline comparators. The optional sixth comparator, `SandwichTempered`, is disabled by default (`include_sandwich=False`). The repository also includes an optional compiled C11 acceleration backend (`backend="auto"` with automatic Numba fallback), unit tests, and full replication scripts.
+Code for **Recursive Bayesian Inference Without Uncertainty Collapse**. The repository provides `scikit-learn`-compatible learners for fixed-power **REAP**, hierarchical **rREAP** (capped normalized power priors), and the five manuscript baseline comparators. It also includes an optional compiled C11 acceleration backend (`backend="auto"` with automatic Numba fallback), unit tests, and full replication scripts.
 
 ## 1. Repository Structure
 
@@ -43,7 +43,7 @@ for name, est in learners.items():
     print(f"{name:14s}  alpha_eff={est.alpha_eff_:.3f}  pred_mean={est.predict(X_r).mean():.3f}")
 ```
 
-The same API applies to `GaussianREAP`, `GaussianRobustREAP`, `NIGRegressionREAP`, `NIGRegressionRobustREAP`, `GLMREAP`, `GLMRobustREAP`, and the standalone baseline wrappers `CurrentRealOnly`, `GoldenRatioPower`, `StaticPowerPrior`, `UncappedNPP`, `NaivePool`, and `SandwichTempered`.
+The same API applies to `GaussianREAP`, `GaussianRobustREAP`, `NIGRegressionREAP`, `NIGRegressionRobustREAP`, `GLMREAP`, `GLMRobustREAP`, and the standalone baseline wrappers `CurrentRealOnly`, `GoldenRatioPower`, `StaticPowerPrior`, `UncappedNPP`, and `NaivePool`.
 
 ## 3. Reproducing Simulations, Real Data, and Figures
 

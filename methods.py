@@ -694,43 +694,10 @@ class _Baseline(_Fit):
             a = stationary_ess_ratio(len(X) / m)[1] if m else 0
         if a == "npp":
             mod = _robust(mod, uncapped=True)
-        elif a == "sandwich":
-            Y = np.vstack((X, X_s)) if m else np.asarray(X)
-            mod.fit(X, y, power=1, **kw)
-            if y is None:
-                H = (
-                    inv(mat(mod.sigma_known, Y.shape[1]))
-                    if mod.sigma_known is not None
-                    else inv(mod.sigma_mean_)
-                )
-                scores = (Y - mod.mean_) @ H
-            else:
-                resp = np.r_[y, y_s] if m else y
-                pred = mod.predict(Y)
-                var = (
-                    pred * (1 - pred)
-                    if getattr(mod, "family", None) == "logistic"
-                    else pred
-                )
-                if isinstance(mod, NIGRegressionREAP):
-                    var = np.ones(len(Y)) / mod.variance_
-                H = Y.T @ (var[:, None] * Y) / len(Y)
-                scores = (resp - pred)[:, None] * Y / getattr(mod, "variance_", 1.0)
-            J = scores.T @ scores / len(Y)
-            rate = np.trace(H @ np.linalg.pinv(J) @ H) / np.trace(H)
-            if not np.isfinite(rate) or rate <= 0:
-                raise ValueError("Degenerate pooled score information")
-            self.rate_ = rate
-            # Power both batches equally, retaining the baseline prior once.
-            kw = {"X_s": Y, "N_prev": len(Y), "power": rate}
-            X = Y[:0]
-            if y is not None:
-                kw["y_s"] = resp
-                y = resp[:0]
         else:
             kw["power"] = a
         for key in list(vars(self)):
-            if key.endswith("_") and key != "rate_":
+            if key.endswith("_"):
                 delattr(self, key)
         self.model_ = mod.fit(X, y, **kw)
         self.__dict__.update({k: v for k, v in vars(mod).items() if k.endswith("_")})
@@ -760,10 +727,6 @@ class UncappedNPP(_Baseline):
     power = "npp"
 
 
-class SandwichTempered(_Baseline):
-    power = "sandwich"
-
-
 def _robust(base, uncapped=False):
     classes = {
         GaussianREAP: GaussianRobustREAP,
@@ -780,11 +743,9 @@ def _robust(base, uncapped=False):
     )
 
 
-def make_benchmark_learners(
-    base_estimator, include_sandwich=False
-) -> dict[str, BaseEstimator]:
+def make_benchmark_learners(base_estimator) -> dict[str, BaseEstimator]:
     """Independent estimators sharing the base family, c and applicable priors."""
-    learners = {
+    return {
         "REAP": clone(base_estimator),
         "rREAP": _robust(base_estimator),
         "Current Real": CurrentRealOnly(clone(base_estimator)),
@@ -793,9 +754,6 @@ def make_benchmark_learners(
         "Uncapped NPP": UncappedNPP(clone(base_estimator)),
         "Naive Pool": NaivePool(clone(base_estimator)),
     }
-    if include_sandwich:
-        learners["Sandwich Tempered"] = SandwichTempered(clone(base_estimator))
-    return learners
 
 
 def verify():
@@ -807,7 +765,8 @@ def verify():
     X, S = rng.normal(size=(32, 1)), rng.normal(size=(64, 1))
     y, z = (X[:, 0] > 0).astype(float), (S[:, 0] < 0).astype(float)
     kw = {"X_s": S, "y_s": z, "N_prev": len(X)}
-    for learner in make_benchmark_learners(GLMREAP(), True).values():
+    learners = make_benchmark_learners(GLMREAP())
+    for learner in learners.values():
         fit = clone(learner).fit(X, y, **kw)
         np.testing.assert_equal(np.isfinite(fit.predict(X)).all(), True)
     ref = GLMRobustREAP(backend="numba").fit(X, y, **kw)
@@ -820,7 +779,7 @@ def verify():
         print("C vs Numba parity passed")
     else:
         print("Numba fallback passed (C unavailable, parity skipped)")
-    print("Calibration and clone/fit/predict passed for 8 learners")
+    print(f"Calibration and clone/fit/predict passed for {len(learners)} learners")
 
 
 if __name__ == "__main__":
